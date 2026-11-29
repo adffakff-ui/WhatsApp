@@ -40,7 +40,8 @@ import {
   getMessageSearchableText,
   searchMessagesInChat,
   validateAvatarUrl,
-  type SharedMediaItem
+  type SharedMediaItem,
+  type MessageSearchFilter
 } from '../lib/chatLogic';
 import type {
   ChatRoom,
@@ -137,6 +138,7 @@ export function RightDrawer({
   onToggleBlockPeer
 }: RightDrawerProps) {
   const [searchTerm, setSearchTerm] = useState('');
+  const [searchFilterType, setSearchFilterType] = useState<MessageSearchFilter>('all');
   const [isEditingGroup, setIsEditingGroup] = useState(false);
   const [groupTitle, setGroupTitle] = useState('');
   const [groupDesc, setGroupDesc] = useState('');
@@ -153,6 +155,7 @@ export function RightDrawer({
 
   useEffect(() => {
     setSearchTerm('');
+    setSearchFilterType('all');
     if (chat) {
       setGroupTitle(chat.title);
       setGroupDesc(chat.description);
@@ -211,8 +214,8 @@ export function RightDrawer({
     messages[messages.length - 1] ||
     null;
 
-  const filteredMessages = searchTerm.trim()
-    ? searchMessagesInChat(messages, searchTerm, 'all')
+  const filteredMessages = (searchTerm.trim() || searchFilterType !== 'all')
+    ? searchMessagesInChat(messages, searchTerm, searchFilterType)
     : [];
 
   const handleGroupIconUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -915,9 +918,34 @@ export function RightDrawer({
               />
             </div>
 
-            {!searchTerm.trim() ? (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {(
+                [
+                  { id: 'all', label: 'الكل' },
+                  { id: 'image', label: 'صور' },
+                  { id: 'video', label: 'فيديوهات' },
+                  { id: 'link', label: 'روابط' },
+                  { id: 'file', label: 'مستندات' }
+                ] as { id: MessageSearchFilter; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSearchFilterType(opt.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    searchFilterType === opt.id
+                      ? 'bg-[var(--wa-accent)] text-white font-semibold'
+                      : 'bg-[#F0F2F5] dark:bg-[#202C33] text-[#54656F] dark:text-[#8696A0]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {!searchTerm.trim() && searchFilterType === 'all' ? (
               <p className="text-xs text-center text-[#667781] dark:text-[#8696A0] py-8">
-                اكتب كلمة مفتاحية للبحث الفوري في رسائل هذه المحادثة المشفرة.
+                اكتب كلمة مفتاحية للبحث أو اختر فئة للفلترة الفورية في رسائل هذه المحادثة المشفرة.
               </p>
             ) : filteredMessages.length === 0 ? (
               <p className="text-xs text-center text-[#667781] dark:text-[#8696A0] py-8">

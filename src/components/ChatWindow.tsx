@@ -2036,10 +2036,10 @@ export function ChatWindow({
             {(
               [
                 { id: 'all', label: 'الكل' },
-                { id: 'text', label: 'نص وصور' },
+                { id: 'image', label: 'صور' },
+                { id: 'video', label: 'فيديوهات' },
                 { id: 'link', label: 'روابط' },
-                { id: 'file', label: 'ملفات' },
-                { id: 'poll', label: 'استطلاعات' }
+                { id: 'file', label: 'مستندات' }
               ] as { id: MessageSearchFilter; label: string }[]
             ).map((opt) => (
               <button

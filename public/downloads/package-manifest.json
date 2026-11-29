@@ -3,7 +3,7 @@
   "packageId": "com.wasil.messenger",
   "version": "1.0.0",
   "originUrl": "https://whats-app-px5v.vercel.app",
-  "generatedAt": "2026-11-24T20:29:43.869Z",
+  "generatedAt": "2026-11-29T14:39:14.031Z",
   "packages": [
     {
       "id": "android-apk",
@@ -25,8 +25,8 @@
       "title": "حزمة مشروع Android APK / TWA الكاملة",
       "subtitle": "مشروع Gradle جاهز + twa-manifest.json + assetlinks.json",
       "mimeType": "application/zip",
-      "sizeBytes": 306095,
-      "sha256": "e80f32dd34552f9dfed1809668de0580b8dc26aa6797ff4cc71ba0f21ca7bc2b",
+      "sizeBytes": 307036,
+      "sha256": "998921043a53036a307b9780818e173e87f9b68de9ea87bb2c987240a167e911",
       "available": true
     },
     {
@@ -50,7 +50,7 @@
       "subtitle": "مثبت اختصار مستقل (Standalone) لأنظمة Windows و Linux",
       "mimeType": "application/zip",
       "sizeBytes": 1742,
-      "sha256": "a5d2ad5e70079d27c93d809b5a253fdf6a094c353bb4dd7190103a5896386a88",
+      "sha256": "3830711e6fff571f33b15ec87ff69a69d22e4d51b96143a95ff15dccafb4ecec",
       "available": true
     }
   ]

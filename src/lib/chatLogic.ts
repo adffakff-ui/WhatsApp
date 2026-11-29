@@ -696,7 +696,7 @@ export function filterExpiredDisappearingMessages(
   return messages.filter((msg) => nowMs - msg.createdAtMs < maxAgeMs);
 }
 
-export type MessageSearchFilter = 'all' | 'text' | 'link' | 'file' | 'poll';
+export type MessageSearchFilter = 'all' | 'image' | 'video' | 'link' | 'file' | 'text' | 'poll';
 
 export interface MessageSearchResult {
   message: DecryptedMessage;
@@ -774,10 +774,35 @@ export function getMessageSearchableText(msg: DecryptedMessage): string {
 
 function matchesSearchFilterType(msg: DecryptedMessage, filterType: MessageSearchFilter): boolean {
   if (filterType === 'all') return true;
-  if (filterType === 'text') return msg.type === 'text' || msg.type === 'image';
-  if (filterType === 'file') return msg.type === 'file';
-  if (filterType === 'poll') return msg.type === 'poll';
-  if (filterType === 'link') return /https?:\/\/[^\s<>"'`]+/i.test(msg.payload.text || '');
+  if (filterType === 'image') {
+    return (
+      msg.type === 'image' ||
+      Boolean(msg.payload.mediaUrl || (msg.payload.mediaUrls && msg.payload.mediaUrls.length > 0))
+    );
+  }
+  if (filterType === 'video') {
+    return (
+      Boolean(msg.payload.lottieId || msg.payload.lottieData) ||
+      (Boolean(msg.payload.fileName) && /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(msg.payload.fileName || '')) ||
+      /https?:\/\/.*\.(mp4|webm|mov|m4v|avi|mkv)(\?[^\s]*)?/i.test(msg.payload.text || '')
+    );
+  }
+  if (filterType === 'link') {
+    return /https?:\/\/[^\s<>"'`]+/i.test(msg.payload.text || '');
+  }
+  if (filterType === 'file') {
+    return (
+      msg.type === 'file' ||
+      Boolean(msg.payload.fileName) ||
+      Boolean(msg.payload.fileSizeLabel)
+    );
+  }
+  if (filterType === 'text') {
+    return msg.type === 'text';
+  }
+  if (filterType === 'poll') {
+    return msg.type === 'poll';
+  }
   return true;
 }
 
