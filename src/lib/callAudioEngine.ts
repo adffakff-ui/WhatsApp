@@ -255,8 +255,15 @@ export function createRemoteAudioEnhancer(initialOpts: {
   };
 }
 
+export interface MixedAudioRelayOptions {
+  clipVolume?: number;
+  monitorVolume?: number;
+}
+
 export interface MixedAudioRelaySession {
   mixedTrack: MediaStreamTrack;
+  setClipVolume: (volume: number) => void;
+  setMonitorVolume: (volume: number) => void;
   stop: () => void;
 }
 
@@ -267,7 +274,8 @@ export interface MixedAudioRelaySession {
  */
 export function createMixedAudioRelay(
   micTrack: MediaStreamTrack | null,
-  audioElement: HTMLAudioElement
+  audioElement: HTMLAudioElement,
+  options: MixedAudioRelayOptions = {}
 ): MixedAudioRelaySession | null {
   if (typeof window === 'undefined') return null;
   const AudioCtx =
@@ -284,16 +292,19 @@ export function createMixedAudioRelay(
 
   const dest = ctx.createMediaStreamDestination();
   const sources: AudioNode[] = [];
+  let clipSendGain: GainNode | null = null;
+  let localMonitorGain: GainNode | null = null;
 
   try {
     const mediaElSource = ctx.createMediaElementSource(audioElement);
-    const clipSendGain = ctx.createGain();
-    clipSendGain.gain.value = 0.85;
+    clipSendGain = ctx.createGain();
+    clipSendGain.gain.value = Math.max(0, Math.min(2, options.clipVolume ?? 0.85));
     mediaElSource.connect(clipSendGain);
     clipSendGain.connect(dest);
+
     // Also monitor locally at gentle volume so the sender hears what they are transferring
-    const localMonitorGain = ctx.createGain();
-    localMonitorGain.gain.value = 0.45;
+    localMonitorGain = ctx.createGain();
+    localMonitorGain.gain.value = Math.max(0, Math.min(1, options.monitorVolume ?? 0.45));
     mediaElSource.connect(localMonitorGain);
     localMonitorGain.connect(ctx.destination);
     sources.push(mediaElSource);
@@ -323,6 +334,24 @@ export function createMixedAudioRelay(
 
   return {
     mixedTrack,
+    setClipVolume(vol: number) {
+      if (clipSendGain) {
+        try {
+          clipSendGain.gain.setTargetAtTime(Math.max(0, Math.min(2, vol)), ctx.currentTime, 0.03);
+        } catch {
+          clipSendGain.gain.value = vol;
+        }
+      }
+    },
+    setMonitorVolume(vol: number) {
+      if (localMonitorGain) {
+        try {
+          localMonitorGain.gain.setTargetAtTime(Math.max(0, Math.min(1, vol)), ctx.currentTime, 0.03);
+        } catch {
+          localMonitorGain.gain.value = vol;
+        }
+      }
+    },
     stop() {
       for (const node of sources) {
         try {

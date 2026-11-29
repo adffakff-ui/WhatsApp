@@ -5,7 +5,8 @@ import {
   VOICE_CLARITY_DSP_CONFIG,
   getBoostGainValue,
   computeNormalizedBandLevels,
-  isSpeechActiveFromLevels
+  isSpeechActiveFromLevels,
+  createMixedAudioRelay
 } from './callAudioEngine';
 
 test('LISTENING_BOOST_PRESETS and getBoostGainValue scale gain safely with clarity DSP', () => {
@@ -49,3 +50,10 @@ test('computeNormalizedBandLevels and isSpeechActiveFromLevels map FFT energy to
   const emptyLevels = computeNormalizedBandLevels(new Uint8Array(0), 4, 14);
   assert.deepEqual(emptyLevels, [14, 14, 14, 14]);
 });
+
+test('createMixedAudioRelay handles missing AudioContext gracefully in Node environment', () => {
+  const mockAudioEl = {} as HTMLAudioElement;
+  const session = createMixedAudioRelay(null, mockAudioEl, { clipVolume: 1.0 });
+  assert.equal(session, null);
+});
+
