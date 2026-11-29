@@ -38,7 +38,12 @@ test('buildMediaConstraints configures studio 48kHz stereo audio and target vide
     noiseSuppression: true,
     autoGainControl: true,
     channelCount: 2,
-    sampleRate: 48000
+    sampleRate: 48000,
+    googEchoCancellation: true,
+    googAutoGainControl: true,
+    googNoiseSuppression: true,
+    googHighpassFilter: true,
+    googNoiseReduction: true
   });
 
   const rearVideo = buildMediaConstraints('video', 'balanced', 'environment');

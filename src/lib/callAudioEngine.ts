@@ -29,18 +29,18 @@ export const LISTENING_BOOST_PRESETS: Record<ListeningBoostLevel, ListeningBoost
 };
 
 export const VOICE_CLARITY_DSP_CONFIG = {
-  highPassHz: 85,
-  highPassQ: 0.7,
-  warmthShelfHz: 220,
-  warmthGainDb: -1.5,
+  highPassHz: 100,
+  highPassQ: 0.8,
+  warmthShelfHz: 200,
+  warmthGainDb: -2.0,
   presenceHz: 2800,
-  presenceQ: 1.1,
-  presenceGainDb: 4.0,
-  compressorThresholdDb: -22,
-  compressorKneeDb: 18,
-  compressorRatio: 3.5,
-  compressorAttackSec: 0.005,
-  compressorReleaseSec: 0.16
+  presenceQ: 1.2,
+  presenceGainDb: 4.5,
+  compressorThresholdDb: -24,
+  compressorKneeDb: 16,
+  compressorRatio: 4.0,
+  compressorAttackSec: 0.003,
+  compressorReleaseSec: 0.14
 } as const;
 
 export function getBoostGainValue(

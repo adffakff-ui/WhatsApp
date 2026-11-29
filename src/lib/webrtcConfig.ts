@@ -115,6 +115,12 @@ export function buildMediaConstraints(
     autoGainControl: true,
     channelCount: 2,
     sampleRate: 48000,
+    // @ts-expect-error non-standard advanced audio processing flags for noise reduction
+    googEchoCancellation: true,
+    googAutoGainControl: true,
+    googNoiseSuppression: true,
+    googHighpassFilter: true,
+    googNoiseReduction: true,
     ...(audioDeviceId ? { deviceId: { exact: audioDeviceId } } : {})
   };
 
