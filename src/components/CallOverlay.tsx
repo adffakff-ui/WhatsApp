@@ -28,6 +28,7 @@ import {
   computeNormalizedBandLevels,
   createMixedAudioRelay,
   createRemoteAudioEnhancer,
+  createTestWavAudioUrl,
   isSpeechActiveFromLevels,
   LISTENING_BOOST_PRESETS,
   type ListeningBoostLevel,
@@ -133,6 +134,9 @@ export function CallOverlay({
     tone: 'info' | 'warn';
   } | null>(null);
   const [sharedAudioClipName, setSharedAudioClipName] = useState<string | null>(null);
+  const [sharedAudioVolume, setSharedAudioVolume] = useState<number>(85);
+  const [incomingSharedAudioVolume, setIncomingSharedAudioVolume] = useState<number>(100);
+  const [incomingSharedAudioMuted, setIncomingSharedAudioMuted] = useState<boolean>(false);
   const [audioTransferError, setAudioTransferError] = useState<string | null>(null);
   const [peerAudioState, setPeerAudioState] = useState<{
     isMuted: boolean;
@@ -281,7 +285,23 @@ export function CallOverlay({
     const handleDeviceChange = () => {
       void refreshAudioDevices();
     };
+    const handleOnline = () => {
+      setIceStatusLabel('تمت استعادة الشبكة — إعادة الربط الفوري...');
+      if (pcRef.current && pcRef.current.signalingState !== 'closed') {
+        try {
+          pcRef.current.restartIce?.();
+        } catch {
+          // ignore
+        }
+      }
+    };
+    const handleOffline = () => {
+      setIceStatusLabel('انقطع اتصال الإنترنت — بانتظار عودة الشبكة...');
+    };
+
     navigator.mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     return () => {
       if (cameraNoticeTimerRef.current) {
@@ -289,6 +309,8 @@ export function CallOverlay({
         cameraNoticeTimerRef.current = null;
       }
       navigator.mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       enhancer?.dispose();
       remoteEnhancerRef.current = null;
     };
@@ -324,8 +346,8 @@ export function CallOverlay({
     if (audioEl.srcObject !== targetAudioStream) {
       audioEl.srcObject = targetAudioStream;
     }
-    audioEl.volume = 1;
-    audioEl.muted = !isSpeakerOnRef.current;
+    audioEl.volume = incomingSharedAudioMuted ? 0 : Math.min(1, incomingSharedAudioVolume / 100);
+    audioEl.muted = !isSpeakerOnRef.current || incomingSharedAudioMuted;
     if (liveAudioTracks.length > 0 || remoteStream.getAudioTracks().length > 0) {
       void audioEl
         .play()
@@ -503,6 +525,8 @@ export function CallOverlay({
     let statsTimer: number | null = null;
     let ringTimeoutTimer: number | null = null;
     let disconnectGraceTimer: number | null = null;
+    let keepAliveTimer: number | null = null;
+    let watchdogTimer: number | null = null;
     let restartAttempts = 0;
     let isRestartingIce = false;
 
@@ -513,6 +537,8 @@ export function CallOverlay({
       if (statsTimer) window.clearInterval(statsTimer);
       if (ringTimeoutTimer) window.clearTimeout(ringTimeoutTimer);
       if (disconnectGraceTimer) window.clearTimeout(disconnectGraceTimer);
+      if (keepAliveTimer) window.clearInterval(keepAliveTimer);
+      if (watchdogTimer) window.clearInterval(watchdogTimer);
       mixedAudioRelayRef.current?.stop();
       mixedAudioRelayRef.current = null;
       if (sharedAudioObjectUrlRef.current) {
@@ -588,6 +614,8 @@ export function CallOverlay({
       const pc = new RTCPeerConnection(buildRtcConfiguration());
       pcRef.current = pc;
 
+      const lastPeerActivityRef = { current: Date.now() };
+
       const bindMetaDataChannel = (channel: RTCDataChannel) => {
         dataChannelRef.current = channel;
         channel.onopen = () => {
@@ -599,19 +627,51 @@ export function CallOverlay({
               type?: string;
               isMuted?: boolean;
               sharingAudioClip?: string | null;
+              timestamp?: number;
             };
             if (msg.type === 'audio-state') {
+              lastPeerActivityRef.current = Date.now();
               setPeerAudioState({
                 isMuted: Boolean(msg.isMuted),
                 sharingAudioClip:
                   typeof msg.sharingAudioClip === 'string' ? msg.sharingAudioClip : null
               });
+            } else if (msg.type === 'keep-alive-ping') {
+              lastPeerActivityRef.current = Date.now();
+              try {
+                channel.send(JSON.stringify({ type: 'keep-alive-pong', timestamp: Date.now() }));
+              } catch {
+                // ignore
+              }
+            } else if (msg.type === 'keep-alive-pong') {
+              lastPeerActivityRef.current = Date.now();
             }
           } catch {
             // Ignore malformed control payload
           }
         };
       };
+
+      keepAliveTimer = window.setInterval(() => {
+        if (cancelled || finishedRef.current || pc.signalingState === 'closed') return;
+        if (dataChannelRef.current?.readyState === 'open') {
+          try {
+            dataChannelRef.current.send(JSON.stringify({ type: 'keep-alive-ping', timestamp: Date.now() }));
+          } catch {
+            // ignore
+          }
+        }
+      }, 3000);
+
+      watchdogTimer = window.setInterval(() => {
+        if (cancelled || finishedRef.current || pc.signalingState === 'closed') return;
+        const now = Date.now();
+        const silentDuration = now - lastPeerActivityRef.current;
+        if (silentDuration > 6500 && callStateRef.current === 'connected') {
+          setIceStatusLabel('تعثر الشبكة — إعادة الاتصال الفوري (Keep-Alive)...');
+          void triggerCallerIceRestart();
+        }
+      }, 3000);
 
       if (role === 'caller') {
         try {
@@ -1214,28 +1274,26 @@ export function CallOverlay({
     }
   };
 
-  const handlePickAudioFileToTransfer = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setAudioTransferError(null);
-    await handleStopSharedAudioTransfer();
-
+  const startAudioElementWithUrl = async (objUrl: string, clipTitle: string) => {
     const audioEl = sharedAudioElRef.current;
     if (!audioEl) return;
 
     try {
-      const objUrl = URL.createObjectURL(file);
+      if (sharedAudioObjectUrlRef.current && sharedAudioObjectUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(sharedAudioObjectUrlRef.current);
+      }
       sharedAudioObjectUrlRef.current = objUrl;
       audioEl.src = objUrl;
       audioEl.loop = false;
+      audioEl.volume = Math.min(1, sharedAudioVolume / 100);
 
       const micTrack = rawMicTrackRef.current || localStreamRef.current?.getAudioTracks()[0] || null;
-      const relay = createMixedAudioRelay(micTrack, audioEl);
+      const relay = createMixedAudioRelay(micTrack, audioEl, {
+        clipVolume: sharedAudioVolume / 100,
+        monitorVolume: 0.45
+      });
       if (!relay) {
-        setAudioTransferError('تعذر بدء نقل الصوت المباشر عبر المتصفح.');
-        URL.revokeObjectURL(objUrl);
-        sharedAudioObjectUrlRef.current = null;
+        setAudioTransferError('تعذر بدء نقل الصوت الثنائي المباشر عبر المتصفح.');
         return;
       }
 
@@ -1251,12 +1309,40 @@ export function CallOverlay({
         void handleStopSharedAudioTransfer();
       };
       await audioEl.play();
-      const shortName = file.name.slice(0, 36);
-      setSharedAudioClipName(shortName);
-      syncPeerMetaChannel({ sharingAudioClip: shortName });
+      setSharedAudioClipName(clipTitle);
+      syncPeerMetaChannel({ sharingAudioClip: clipTitle });
     } catch {
-      setAudioTransferError('تعذر تشغيل ونقل الملف الصوتي المختار.');
+      setAudioTransferError('تعذر تشغيل ونقل الملف أو المقطع الصوتي.');
       await handleStopSharedAudioTransfer();
+    }
+  };
+
+  const handlePickAudioFileToTransfer = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAudioTransferError(null);
+    await handleStopSharedAudioTransfer();
+    const objUrl = URL.createObjectURL(file);
+    await startAudioElementWithUrl(objUrl, file.name.slice(0, 36));
+  };
+
+  const handlePlayPresetAudioClip = async (preset: 'chime' | 'melody' | 'tone', title: string) => {
+    setAudioTransferError(null);
+    await handleStopSharedAudioTransfer();
+    const objUrl = createTestWavAudioUrl(preset);
+    if (!objUrl) {
+      setAudioTransferError('تعذر إنشاء المقطع الصوتي الاختباري.');
+      return;
+    }
+    await startAudioElementWithUrl(objUrl, title);
+  };
+
+  const handleUpdateSharedAudioVolume = (vol: number) => {
+    setSharedAudioVolume(vol);
+    mixedAudioRelayRef.current?.setClipVolume(vol / 100);
+    if (sharedAudioElRef.current) {
+      sharedAudioElRef.current.volume = Math.min(1, vol / 100);
     }
   };
 
@@ -1792,12 +1878,12 @@ export function CallOverlay({
               </div>
             </div>
 
-            {/* Live P2P Audio File Transfer */}
-            <div className="space-y-2 bg-white/5 rounded-xl p-2.5">
+            {/* Live P2P Audio File & Soundboard Transfer */}
+            <div className="space-y-2.5 bg-white/5 rounded-xl p-3 border border-white/10">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-white flex items-center gap-1.5">
-                  <Music className="w-3.5 h-3.5 text-[#06CF9C]" aria-hidden="true" />
-                  <span>نقل مقطع صوتي للطرف الآخر</span>
+                  <Music className="w-4 h-4 text-[#06CF9C]" aria-hidden="true" />
+                  <span>نظام نقل الصوت الثنائي (إرسال واستقبال)</span>
                 </span>
                 {sharedAudioClipName ? (
                   <button
@@ -1806,7 +1892,7 @@ export function CallOverlay({
                     className="px-2.5 py-1 rounded-lg bg-red-500/80 hover:bg-red-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                   >
                     <Square className="w-3 h-3 fill-current" aria-hidden="true" />
-                    <span>إيقاف</span>
+                    <span>إيقاف الإرسال</span>
                   </button>
                 ) : (
                   <button
@@ -1814,16 +1900,105 @@ export function CallOverlay({
                     onClick={() => sharedAudioInputRef.current?.click()}
                     className="px-2.5 py-1 rounded-lg bg-[#00A884] hover:brightness-95 text-white text-[11px] font-bold cursor-pointer"
                   >
-                    اختر صوتاً
+                    رفع ملف صوتي
                   </button>
                 )}
               </div>
+
               <p className="text-[11px] text-white/60 leading-snug">
                 {sharedAudioClipName
-                  ? `جاري البث المزدوج مع الميكروفون: ${sharedAudioClipName}`
-                  : 'بث ملف صوتي مباشر داخل المكالمة مع استمرار صوتك.'}
+                  ? `جاري بث المقطع للطرف الآخر: ${sharedAudioClipName}`
+                  : 'أرسل مقاطع صوتية أو ملفات أو اختر مقاطع اختبارية عالية الجودة ليستمع إليها الطرف الآخر فوراً.'}
               </p>
+
+              {/* Instant Soundboard Preset Transfer Buttons */}
+              {!sharedAudioClipName && (
+                <div className="grid grid-cols-3 gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handlePlayPresetAudioClip('chime', 'نغمة ترحيبية HD')}
+                    className="py-1.5 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-[#06CF9C] transition-colors cursor-pointer text-center truncate"
+                  >
+                    ✨ نغمة ترحيبية
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handlePlayPresetAudioClip('melody', 'مؤثر ستيريو نقي')}
+                    className="py-1.5 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-[#06CF9C] transition-colors cursor-pointer text-center truncate"
+                  >
+                    🎵 مؤثر ستيريو
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handlePlayPresetAudioClip('tone', 'تنبيه صوتي واضح')}
+                    className="py-1.5 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-[#06CF9C] transition-colors cursor-pointer text-center truncate"
+                  >
+                    🔔 تنبيه واضح
+                  </button>
+                </div>
+              )}
+
+              {/* Outgoing Shared Audio Volume Control */}
+              {sharedAudioClipName && (
+                <div className="space-y-1 pt-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-white/80">مستوى صوت المقطع المُرسل</span>
+                    <span className="font-mono-code font-bold text-[#06CF9C]">{sharedAudioVolume}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="10"
+                    max="150"
+                    value={sharedAudioVolume}
+                    onChange={(e) => handleUpdateSharedAudioVolume(Number(e.target.value))}
+                    aria-label="مستوى صوت المقطع المُرسل"
+                    className="w-full accent-[#00A884] cursor-pointer"
+                  />
+                </div>
+              )}
             </div>
+
+            {/* Incoming Peer Shared Audio Status & Volume Controls */}
+            {peerAudioState.sharingAudioClip && (
+              <div className="space-y-2 bg-[#00A884]/15 border border-[#00A884]/30 rounded-xl p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#06CF9C] flex items-center gap-1.5">
+                    <Headphones className="w-4 h-4 animate-pulse" aria-hidden="true" />
+                    <span>{peerName} يبث لك صوتاً</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIncomingSharedAudioMuted((v) => !v)}
+                    className={`px-2 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                      incomingSharedAudioMuted ? 'bg-red-500 text-white' : 'bg-white/15 text-white'
+                    }`}
+                  >
+                    {incomingSharedAudioMuted ? 'إلغاء كتم البث' : 'كتم البث'}
+                  </button>
+                </div>
+                <p className="text-[11px] text-white/80 font-mono-code">
+                  المقطع: {peerAudioState.sharingAudioClip}
+                </p>
+                <div className="space-y-1 pt-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-white/80">مستوى سماع صوت الطرف الآخر</span>
+                    <span className="font-mono-code font-bold text-[#06CF9C]">
+                      {incomingSharedAudioMuted ? 'مكتوم (0%)' : `${incomingSharedAudioVolume}%`}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="200"
+                    value={incomingSharedAudioVolume}
+                    disabled={incomingSharedAudioMuted}
+                    onChange={(e) => setIncomingSharedAudioVolume(Number(e.target.value))}
+                    aria-label="مستوى سماع صوت الطرف الآخر"
+                    className="w-full accent-[#00A884] cursor-pointer disabled:opacity-50"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Mic & Speaker Device Routing */}
             {audioInputs.length > 0 && (

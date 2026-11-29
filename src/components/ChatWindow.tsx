@@ -9,6 +9,7 @@ import {
   Smile,
   Plus,
   Mic,
+  Camera,
   SendHorizontal,
   Check,
   CheckCheck,
@@ -432,6 +433,7 @@ export function ChatWindow({
   } | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lottieInputRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -3149,6 +3151,17 @@ export function ChatWindow({
           <div className="absolute bottom-16 right-14 z-30 w-48 rounded-2xl bg-white dark:bg-[#233138] shadow-xl border border-[#E9EDEF] dark:border-[#374248] py-2 text-sm">
             <button
               type="button"
+              onClick={() => {
+                cameraInputRef.current?.click();
+                setShowAttachMenu(false);
+              }}
+              className="w-full px-4 py-2.5 flex items-center gap-3 hover:bg-[#F5F6F6] dark:hover:bg-[#182229] text-[#111B21] dark:text-[#E9EDEF] cursor-pointer"
+            >
+              <Camera className="w-4 h-4 text-emerald-500" aria-hidden="true" />
+              <span>التقاط صورة (كاميرا)</span>
+            </button>
+            <button
+              type="button"
               onClick={() => imageInputRef.current?.click()}
               className="w-full px-4 py-2.5 flex items-center gap-3 hover:bg-[#F5F6F6] dark:hover:bg-[#182229] text-[#111B21] dark:text-[#E9EDEF] cursor-pointer"
             >
@@ -3188,6 +3201,14 @@ export function ChatWindow({
           </div>
         )}
 
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handleImagePick}
+          className="hidden"
+        />
         <input
           ref={imageInputRef}
           type="file"

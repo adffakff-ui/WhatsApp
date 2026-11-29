@@ -365,3 +365,64 @@ export function createMixedAudioRelay(
     }
   };
 }
+
+export function createTestWavAudioUrl(preset: 'chime' | 'melody' | 'tone' = 'chime'): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const sampleRate = 44100;
+    const durationSec = preset === 'melody' ? 3.0 : 1.5;
+    const numSamples = Math.floor(sampleRate * durationSec);
+    const buffer = new Float32Array(numSamples);
+
+    const freq1 = preset === 'chime' ? 523.25 : preset === 'melody' ? 440 : 880;
+    const freq2 = preset === 'chime' ? 659.25 : preset === 'melody' ? 554.37 : 440;
+
+    for (let i = 0; i < numSamples; i++) {
+      const t = i / sampleRate;
+      const env = Math.max(0, 1 - t / durationSec);
+      let val =
+        Math.sin(2 * Math.PI * freq1 * t) * 0.5 +
+        Math.sin(2 * Math.PI * freq2 * t * (i % 2 === 0 ? 1 : 1.5)) * 0.3;
+      if (preset === 'melody') {
+        const note = Math.floor(t * 3) % 4;
+        const freqs = [440, 554.37, 659.25, 880];
+        val = Math.sin(2 * Math.PI * (freqs[note] || 440) * t) * 0.4;
+      }
+      buffer[i] = val * env * 0.6;
+    }
+
+    const wavBuffer = new ArrayBuffer(44 + numSamples * 2);
+    const view = new DataView(wavBuffer);
+    const writeString = (offset: number, str: string) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+
+    writeString(0, 'RIFF');
+    view.setUint32(4, 36 + numSamples * 2, true);
+    writeString(8, 'WAVE');
+    writeString(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeString(36, 'data');
+    view.setUint32(40, numSamples * 2, true);
+
+    let offset = 44;
+    for (let i = 0; i < numSamples; i++, offset += 2) {
+      const s = Math.max(-1, Math.min(1, buffer[i] || 0));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+
+    const blob = new Blob([wavBuffer], { type: 'audio/wav' });
+    return URL.createObjectURL(blob);
+  } catch {
+    return '';
+  }
+}
+
