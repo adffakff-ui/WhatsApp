@@ -244,6 +244,7 @@ export function StatusView({
   const [downloadedId, setDownloadedId] = useState<string | null>(null);
   const [quickReply, setQuickReply] = useState('');
   const [showViewersModal, setShowViewersModal] = useState(false);
+  const [viewerSearchQuery, setViewerSearchQuery] = useState('');
 
   const [showComposer, setShowComposer] = useState(false);
   const [composeMode, setComposeMode] = useState<'text' | 'image' | 'video'>('image');
@@ -1727,6 +1728,13 @@ export function StatusView({
         const realViewedUids = Array.isArray(activeStory.viewedByIds)
           ? activeStory.viewedByIds.filter((uid) => Boolean(uid))
           : [];
+        const reachPct = contacts.length > 0 ? Math.round((realViewedUids.length / contacts.length) * 100) : 0;
+        const filteredUids = realViewedUids.filter((uid) => {
+          if (!viewerSearchQuery.trim()) return true;
+          const contact = contacts.find((c) => c.uid === uid);
+          const name = uid === currentUser.uid ? 'أنت' : contact?.displayName || `مستخدم (${uid.slice(0, 6)})`;
+          return name.toLowerCase().includes(viewerSearchQuery.toLowerCase());
+        });
 
         return (
           <div
@@ -1756,13 +1764,31 @@ export function StatusView({
                 </button>
               </div>
 
+              {/* Engagement Analytics & Search Header */}
+              <div className="px-4 py-2.5 bg-[#F8FAFB] dark:bg-[#182229] border-b border-[#E9EDEF] dark:border-[#2A3942] space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-[#54656F] dark:text-[#8696A0]">
+                  <span>نسبة وصول جهات الاتصال</span>
+                  <span className="font-mono-code text-[var(--wa-accent-strong)]">{reachPct}%</span>
+                </div>
+                <input
+                  type="text"
+                  value={viewerSearchQuery}
+                  onChange={(e) => setViewerSearchQuery(e.target.value)}
+                  placeholder="بحث في المشاهدين..."
+                  aria-label="بحث في المشاهدين"
+                  className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-[#111B21] border border-[#E9EDEF] dark:border-[#374248] text-xs text-[#111B21] dark:text-[#E9EDEF] placeholder:text-[#667781] focus:outline-none"
+                />
+              </div>
+
               <div className="overflow-y-auto p-3 space-y-2 flex-1">
-                {realViewedUids.length === 0 ? (
+                {filteredUids.length === 0 ? (
                   <div className="py-10 text-center text-xs text-[#667781] dark:text-[#8696A0]">
-                    لم يقم أي شخص بمشاهدة هذه القصة بعد.
+                    {realViewedUids.length === 0
+                      ? 'لم يقم أي شخص بمشاهدة هذه القصة بعد.'
+                      : 'لا توجد نتائج مطابقة للبحث.'}
                   </div>
                 ) : (
-                  realViewedUids.map((uid) => {
+                  filteredUids.map((uid) => {
                     const contact = contacts.find((c) => c.uid === uid);
                     const isSelf = uid === currentUser.uid;
                     const name = isSelf ? 'أنت' : contact?.displayName || `مستخدم (${uid.slice(0, 6)})`;
@@ -1771,7 +1797,20 @@ export function StatusView({
                     return (
                       <div
                         key={uid}
-                        className="p-2.5 rounded-xl bg-[#F0F2F5] dark:bg-[#111B21] flex items-center gap-3"
+                        onClick={() => {
+                          if (!isSelf && onReplyToStatus) {
+                            onReplyToStatus(
+                              uid,
+                              name,
+                              'مرحباً، شاهدت تفاعلك مع قصتي',
+                              activeStory.content || 'قصة مصورة'
+                            );
+                            setShowViewersModal(false);
+                            void exitViewer();
+                          }
+                        }}
+                        className="p-2.5 rounded-xl bg-[#F0F2F5] dark:bg-[#111B21] flex items-center gap-3 hover:bg-[#E9EDEF] dark:hover:bg-[#2A3942] transition-colors cursor-pointer"
+                        title={isSelf ? '' : 'انقر لبدء محادثة أو رد'}
                       >
                         <Avatar src={avatar} name={name} size="md" />
                         <div className="min-w-0 flex-1">
@@ -1782,7 +1821,7 @@ export function StatusView({
                             {about}
                           </p>
                         </div>
-                        <span className="text-[10px] font-mono-code text-[var(--wa-accent)] shrink-0">
+                        <span className="text-[10px] font-mono-code text-[var(--wa-accent)] shrink-0 bg-[var(--wa-accent-soft)] px-2 py-0.5 rounded-full">
                           مشاهدة
                         </span>
                       </div>
