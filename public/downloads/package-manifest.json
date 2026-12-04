@@ -1,9 +1,9 @@
 {
   "appName": "تواصل - Wasil Messenger",
   "packageId": "com.wasil.messenger",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "originUrl": "https://whats-app-px5v.vercel.app",
-  "generatedAt": "2026-11-29T14:39:14.031Z",
+  "generatedAt": "2026-12-04T19:58:40.636Z",
   "packages": [
     {
       "id": "android-apk",
@@ -25,8 +25,8 @@
       "title": "حزمة مشروع Android APK / TWA الكاملة",
       "subtitle": "مشروع Gradle جاهز + twa-manifest.json + assetlinks.json",
       "mimeType": "application/zip",
-      "sizeBytes": 307036,
-      "sha256": "998921043a53036a307b9780818e173e87f9b68de9ea87bb2c987240a167e911",
+      "sizeBytes": 307035,
+      "sha256": "2a662d528f0b9c67ae3742583f837450e875da6b36224c93260fd034d2c804ed",
       "available": true
     },
     {
@@ -38,7 +38,7 @@
       "subtitle": "ملف تعريف Apple WebClip أصلي بشعار التطبيق الكامل",
       "mimeType": "application/x-apple-aspen-config",
       "sizeBytes": 54051,
-      "sha256": "a915e3e9cf8e8c7ba9fbe2faf2e4c73e212b3372b81ac9c4d88c2c3877c3f608",
+      "sha256": "1fd8f550a6969151a8e17033c9fe200c4b091e22a72b63207f9f49eef76c9194",
       "available": true
     },
     {
@@ -50,7 +50,7 @@
       "subtitle": "مثبت اختصار مستقل (Standalone) لأنظمة Windows و Linux",
       "mimeType": "application/zip",
       "sizeBytes": 1742,
-      "sha256": "3830711e6fff571f33b15ec87ff69a69d22e4d51b96143a95ff15dccafb4ecec",
+      "sha256": "f4b7c19dfd6e6fe2db33489fa572a5a4c51bc697fda7ce6efe33e90ae22e3e7f",
       "available": true
     }
   ]

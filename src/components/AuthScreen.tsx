@@ -299,31 +299,71 @@ export function AuthScreen({
   };
 
   const dispatchFirebasePhoneOtp = async (e164: string) => {
+    if (window.wasilRecaptchaVerifier) {
+      try {
+        window.wasilRecaptchaVerifier.clear();
+      } catch {
+        // ignore
+      }
+      window.wasilRecaptchaVerifier = undefined;
+    }
+    const verifier = new RecaptchaVerifier(auth, 'wasil-recaptcha-container', {
+      size: 'invisible'
+    });
+    window.wasilRecaptchaVerifier = verifier;
+    const result = await signInWithPhoneNumber(auth, e164, verifier);
+    setConfirmationResult(result);
+    setPendingE164(e164);
+    setPhonePhase('otp');
+    setOtpDigits(['', '', '', '', '', '']);
+    setOtpCountdown(60);
+    setLocalSuccess(`تم إرسال رمز التحقق المكوّن من ٦ أرقام إلى ${e164}`);
+    window.setTimeout(() => otpRefs.current[0]?.focus(), 120);
+  };
+
+  const dispatchPhoneOtp = async (e164: string) => {
     setPhoneBusy(true);
     clearNotices();
     try {
-      if (window.wasilRecaptchaVerifier) {
-        try {
-          window.wasilRecaptchaVerifier.clear();
-        } catch {
-          // ignore
-        }
-        window.wasilRecaptchaVerifier = undefined;
-      }
-      const verifier = new RecaptchaVerifier(auth, 'wasil-recaptcha-container', {
-        size: 'invisible'
+      // 1. Try sending via backend TextBee / AlNahla SMS Gateway first
+      const res = await fetch('/auth/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: e164 })
       });
-      window.wasilRecaptchaVerifier = verifier;
-      const result = await signInWithPhoneNumber(auth, e164, verifier);
-      setConfirmationResult(result);
-      setPendingE164(e164);
-      setPhonePhase('otp');
-      setOtpDigits(['', '', '', '', '', '']);
-      setOtpCountdown(60);
-      setLocalSuccess(`تم إرسال رمز التحقق المكوّن من ٦ أرقام إلى ${e164}`);
-      window.setTimeout(() => otpRefs.current[0]?.focus(), 120);
-    } catch (err) {
-      setLocalError(mapFirebaseAuthErrorToArabic(err));
+      const data = (await res.json()) as {
+        success?: boolean;
+        message?: string;
+        debugCode?: string;
+        expiresInSeconds?: number;
+      };
+
+      if (res.ok && data.success) {
+        setPendingE164(e164);
+        setPhonePhase('otp');
+        setOtpDigits(['', '', '', '', '', '']);
+        setOtpCountdown(60);
+        setLocalSuccess(data.message || `تم إرسال رمز التحقق المكوّن من ٦ أرقام إلى ${e164}`);
+        if (data.debugCode) {
+          setOtpDigits(data.debugCode.split('').slice(0, 6));
+        }
+        window.setTimeout(() => otpRefs.current[0]?.focus(), 120);
+        return;
+      }
+
+      if (res.status === 429) {
+        setLocalError(data.message || 'يرجى الانتظار قليلاً قبل طلب رمز جديد.');
+        return;
+      }
+
+      // If backend fails, fallback smoothly to Firebase phone auth
+      await dispatchFirebasePhoneOtp(e164);
+    } catch {
+      try {
+        await dispatchFirebasePhoneOtp(e164);
+      } catch (fbErr) {
+        setLocalError(mapFirebaseAuthErrorToArabic(fbErr));
+      }
     } finally {
       setPhoneBusy(false);
     }
@@ -331,7 +371,7 @@ export function AuthScreen({
 
   const handleConfirmPhoneAndSendOtp = async () => {
     setShowConfirmPhoneModal(false);
-    await dispatchFirebasePhoneOtp(phoneCheck.e164);
+    await dispatchPhoneOtp(phoneCheck.e164);
   };
 
   const handleOtpInputChange = (index: number, rawVal: string) => {
@@ -373,12 +413,41 @@ export function AuthScreen({
       setLocalError('أدخل رمز التحقق المكوّن من ٦ أرقام بالكامل.');
       return;
     }
-    if (!confirmationResult) {
-      setLocalError('انتهت جلسة التحقق. أعد إرسال الرمز أو اختر طريقة دخول أخرى.');
-      return;
-    }
+
     setPhoneBusy(true);
     try {
+      // 1. Try verifying via backend TextBee / AlNahla verification endpoint
+      const verifyRes = await fetch('/auth/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: pendingE164, otp: code })
+      });
+      const verifyData = (await verifyRes.json()) as {
+        success?: boolean;
+        message?: string;
+        token?: string;
+        user?: { phone: string };
+      };
+
+      if (verifyRes.ok && verifyData.success) {
+        onPhoneAuthSuccess(pendingE164, `textbee_${verifyData.token || Date.now()}`);
+        setProfileName(
+          currentUser.displayName && currentUser.displayName !== 'مستخدم تواصل'
+            ? currentUser.displayName
+            : 'مستخدم تواصل'
+        );
+        setStep('profile');
+        setLocalSuccess('تم التحقق بنجاح! أكمل إعداد ملفك الشخصي.');
+        return;
+      }
+
+      // If backend reports failure and no Firebase confirmationResult, show error
+      if (!confirmationResult) {
+        setLocalError(verifyData.message || 'رمز التحقق غير صحيح، يرجى المحاولة مجدداً.');
+        return;
+      }
+
+      // 2. Fallback to Firebase Confirmation
       const cred = await confirmationResult.confirm(code);
       onPhoneAuthSuccess(pendingE164, cred.user.uid);
       setProfileName(cred.user.displayName || 'مستخدم تواصل');
@@ -603,7 +672,7 @@ export function AuthScreen({
         {/* 3-Step Onboarding Progress Indicator */}
         <nav
           aria-label="مراحل تسجيل الدخول"
-          className="w-full max-w-5xl mx-auto mt-5 flex items-center justify-start gap-1.5 sm:gap-4 text-xs overflow-x-auto no-scrollbar pb-1"
+          className="w-full max-w-5xl mx-auto mt-4 sm:mt-5 flex items-center justify-center sm:justify-start gap-2 sm:gap-4 text-xs overflow-x-auto no-scrollbar pb-1"
         >
           {[
             { id: 'welcome' as AuthStep, num: '١', label: 'الترحيب والشروط' },
@@ -628,7 +697,7 @@ export function AuthScreen({
                       setStep(item.id);
                     }
                   }}
-                  className={`min-h-[36px] px-3 py-1 rounded-full flex items-center gap-2 font-medium transition-colors whitespace-nowrap ${
+                  className={`min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full flex items-center gap-2 font-medium transition-colors whitespace-nowrap ${
                     isCurrent
                       ? 'bg-white text-[#111B21] shadow-sm font-bold'
                       : isCompleted
@@ -636,12 +705,12 @@ export function AuthScreen({
                         : 'bg-white/10 text-white/75'
                   }`}
                 >
-                  <span className="w-5 h-5 rounded-full bg-black/10 flex items-center justify-center text-[11px] font-bold">
-                    {isCompleted ? <Check className="w-3 h-3" aria-hidden="true" /> : item.num}
+                  <span className="w-6 h-6 sm:w-5 sm:h-5 rounded-full bg-black/10 flex items-center justify-center text-[12px] sm:text-[11px] font-bold">
+                    {isCompleted ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : item.num}
                   </span>
-                  <span className="hidden xs:inline sm:inline">{item.label}</span>
+                  <span className="hidden sm:inline">{item.label}</span>
                 </button>
-                {idx < 2 && <span className="text-white/40" aria-hidden="true">/</span>}
+                {idx < 2 && <span className="text-white/40 text-sm" aria-hidden="true">/</span>}
               </div>
             );
           })}
@@ -898,6 +967,17 @@ export function AuthScreen({
                           أدخل رقم هاتفك الدولي للتحقق من هويتك عبر رسالة نصية (SMS OTP) تماماً كما في نظام واتساب أكرم الأصلي.
                         </p>
 
+                        {/* Active Gateway Badge */}
+                        <div className="flex items-center justify-between text-xs px-1">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--wa-accent-strong)] dark:text-[var(--wa-accent)]">
+                            <span className="w-2 h-2 rounded-full bg-[var(--wa-accent)] animate-pulse" />
+                            <span>بوابة التحقق: النحلة (TextBee SMS Gateway)</span>
+                          </span>
+                          <span className="text-[10px] text-[#667781] dark:text-[#8696A0]">
+                            كود 6 أرقام · تشفير سحابي
+                          </span>
+                        </div>
+
                         {/* Country Selector Row */}
                         <div>
                           <label className="block text-xs font-bold text-[#3B4A54] dark:text-[#D1D7DB] mb-1.5">
@@ -1028,7 +1108,7 @@ export function AuthScreen({
                             <button
                               type="button"
                               disabled={phoneBusy}
-                              onClick={() => void dispatchFirebasePhoneOtp(pendingE164)}
+                              onClick={() => void dispatchPhoneOtp(pendingE164)}
                               className="font-bold text-[var(--wa-accent)] hover:underline cursor-pointer"
                             >
                               إعادة إرسال رمز جديد

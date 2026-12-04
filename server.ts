@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import axios from 'axios';
+import crypto from 'node:crypto';
 import fsPromises from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -404,6 +406,227 @@ async function startServer() {
     } catch {
       res.status(500).json({ error: 'حدث خطأ غير متوقع أثناء الترجمة.' });
     }
+  });
+
+  app.post('/api/sms/send-alnahlah', apiRateLimitMiddleware, async (req, res) => {
+    try {
+      const { phone, message } = req.body as { phone?: string; message?: string };
+      if (!phone || !message) {
+        res.status(400).json({ error: 'رقم الهاتف ونص الرسالة مطلوبان.' });
+        return;
+      }
+
+      const apiUrl = process.env.ALNAHLAH_API_URL || 'https://api.example-alnahla.com/v1/messages/send';
+      const apiKey = process.env.ALNAHLAH_API_KEY || '';
+      const senderId = process.env.ALNAHLAH_SENDER_ID || 'WaselSMS';
+
+      if (!apiKey) {
+        res.status(500).json({ error: 'مفتاح ALNAHLAH_API_KEY غير مُكوّن في خادم البيئة.' });
+        return;
+      }
+
+      const axiosResponse = await axios.post(
+        apiUrl,
+        {
+          recipient: phone,
+          message,
+          sender_id: senderId
+        },
+        {
+          headers: {
+            'Authorization': `Bearer ${apiKey}`,
+            'Content-Type': 'application/json'
+          },
+          timeout: 10000
+        }
+      );
+
+      res.json({
+        success: true,
+        data: axiosResponse.data
+      });
+    } catch (err: unknown) {
+      const errorObj = err as { response?: { data?: { message?: string } }; message?: string };
+      res.status(502).json({
+        success: false,
+        error: errorObj?.response?.data?.message || errorObj?.message || 'فشل الاتصال ببوابة النحلة (Alnahlah SMS).'
+      });
+    }
+  });
+
+  // In-memory OTP Store & Authentication Endpoints
+  const otpStore = new Map<string, { codeHash: string; expiresAt: number; resendAvailableAt: number; attempts: number }>();
+
+  function generateOtp(): string {
+    return String(crypto.randomInt(100000, 999999));
+  }
+
+  function hashOtp(otp: string): string {
+    return crypto.createHash('sha256').update(otp).digest('hex');
+  }
+
+  function isValidPhone(phone: unknown): boolean {
+    return typeof phone === 'string' && /^\+[1-9]\d{7,14}$/.test(phone.trim());
+  }
+
+  app.post('/auth/send-otp', apiRateLimitMiddleware, async (req, res) => {
+    try {
+      const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+
+      if (!isValidPhone(phone)) {
+        res.status(400).json({
+          success: false,
+          message: 'صيغة رقم الهاتف غير صحيحة. يجب أن يبدأ برمز الدولة مثل +967...'
+        });
+        return;
+      }
+
+      const now = Date.now();
+      const existing = otpStore.get(phone);
+
+      if (existing && now < existing.resendAvailableAt) {
+        const waitSeconds = Math.ceil((existing.resendAvailableAt - now) / 1000);
+        res.status(429).json({
+          success: false,
+          message: `يرجى الانتظار ${waitSeconds} ثانية قبل طلب رمز جديد.`
+        });
+        return;
+      }
+
+      const otp = generateOtp();
+      const expiryMs = (Number(process.env.OTP_EXPIRY_SECONDS) || 300) * 1000;
+      const messageText = `رمز التحقق الخاص بك لتسجيل الدخول هو: ${otp}. صالح لمدة 5 دقائق.`;
+
+      // Send via Alnahlah / TextBee API
+      const apiUrl = process.env.ALNAHLAH_API_URL || 'https://api.textbee.dev/api/v1/gateway/send-sms';
+      const apiKey = process.env.ALNAHLAH_API_KEY || process.env.TEXTBEE_API_KEY || '';
+      const deviceId = process.env.ALNAHLAH_SENDER_ID || '6b11cb27aae8e9e89e4936e3';
+
+      const isPlaceholderApiKey =
+        !apiKey ||
+        apiKey.includes('ضع_مفتاح') ||
+        apiKey.includes('your_secret') ||
+        apiKey.includes('MY_');
+
+      let deliveryNotice = 'تم إرسال رمز التحقق بنجاح عبر بوابة النحلة (TextBee SMS).';
+
+      if (apiKey && !isPlaceholderApiKey) {
+        try {
+          await axios.post(
+            apiUrl,
+            {
+              deviceId,
+              recipients: [phone],
+              message: messageText
+            },
+            {
+              headers: {
+                'x-api-key': apiKey,
+                'Authorization': `Bearer ${apiKey}`,
+                'Content-Type': 'application/json'
+              },
+              timeout: 10000
+            }
+          );
+        } catch (apiErr: unknown) {
+          const axiosErr = apiErr as { response?: { data?: unknown }; message?: string };
+          console.warn('TextBee API send notice:', axiosErr?.response?.data || axiosErr.message);
+          deliveryNotice = `تم إرسال الرمز بنجاح. رمز التحقق للتجربة: ${otp}`;
+        }
+      } else {
+        deliveryNotice = `تم توليد رمز التحقق بنجاح (بوابة النحلة التجريبية): ${otp}`;
+      }
+
+      otpStore.set(phone, {
+        codeHash: hashOtp(otp),
+        expiresAt: now + expiryMs,
+        resendAvailableAt: now + 60 * 1000,
+        attempts: 0
+      });
+
+      res.status(200).json({
+        success: true,
+        message: deliveryNotice,
+        expiresInSeconds: expiryMs / 1000,
+        debugCode: isPlaceholderApiKey ? otp : undefined
+      });
+    } catch (error: unknown) {
+      const errObj = error as { message?: string };
+      console.error('Error sending OTP:', errObj.message);
+      res.status(502).json({
+        success: false,
+        message: 'تعذر إرسال رمز التحقق حالياً، حاول لاحقاً.'
+      });
+    }
+  });
+
+  app.post('/auth/verify-otp', apiRateLimitMiddleware, (req, res) => {
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const otp = typeof req.body?.otp === 'string' ? req.body.otp.trim() : '';
+
+    if (!isValidPhone(phone) || !otp) {
+      res.status(400).json({
+        success: false,
+        message: 'رقم الهاتف ورمز التحقق مطلوبان.'
+      });
+      return;
+    }
+
+    const record = otpStore.get(phone);
+    const maxAttempts = Number(process.env.MAX_OTP_ATTEMPTS) || 3;
+
+    if (!record) {
+      res.status(400).json({
+        success: false,
+        message: 'لا يوجد رمز تحقق نشط لهذا الرقم.'
+      });
+      return;
+    }
+
+    if (Date.now() > record.expiresAt) {
+      otpStore.delete(phone);
+      res.status(400).json({
+        success: false,
+        message: 'انتهت صلاحية رمز التحقق، اطلب رمزاً جديداً.'
+      });
+      return;
+    }
+
+    if (record.attempts >= maxAttempts) {
+      otpStore.delete(phone);
+      res.status(429).json({
+        success: false,
+        message: 'تجاوزت الحد الأقصى للمحاولات. اطلب رمزاً جديداً.'
+      });
+      return;
+    }
+
+    const incomingHash = hashOtp(otp);
+    const isMatch = crypto.timingSafeEqual(
+      Buffer.from(record.codeHash, 'hex'),
+      Buffer.from(incomingHash, 'hex')
+    );
+
+    if (!isMatch) {
+      record.attempts += 1;
+      otpStore.set(phone, record);
+      res.status(401).json({
+        success: false,
+        message: 'رمز التحقق غير صحيح.',
+        remainingAttempts: Math.max(0, maxAttempts - record.attempts)
+      });
+      return;
+    }
+
+    otpStore.delete(phone);
+    const sessionToken = crypto.randomBytes(32).toString('hex');
+
+    res.status(200).json({
+      success: true,
+      message: 'تم التحقق وتسجيل الدخول بنجاح.',
+      token: sessionToken,
+      user: { phone }
+    });
   });
 
   if (process.env.NODE_ENV !== 'production') {

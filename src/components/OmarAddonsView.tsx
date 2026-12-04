@@ -13,9 +13,11 @@ import {
   Plane,
   Sparkles,
   KeyRound,
-  Unlock
+  Unlock,
+  Smartphone
 } from 'lucide-react';
 import { BiometricLockPanel } from './BiometricLockPanel';
+import { SmsReverseBillingView } from './SmsReverseBillingView';
 import {
   BUBBLE_STYLES,
   FONT_SIZE_OPTIONS,
@@ -37,7 +39,7 @@ interface OmarAddonsViewProps {
   onShowToast?: (message: string) => void;
 }
 
-type AddonSection = 'themes' | 'privacy' | 'lock' | 'autoreply';
+type AddonSection = 'themes' | 'privacy' | 'lock' | 'autoreply' | 'sms-billing';
 
 export function OmarAddonsView({
   settings,
@@ -61,7 +63,8 @@ export function OmarAddonsView({
     { id: 'themes', label: 'الثيمات والمظهر', icon: Palette },
     { id: 'privacy', label: 'الخصوصية المتقدمة', icon: Shield },
     { id: 'lock', label: 'قفل الدردشات', icon: Lock },
-    { id: 'autoreply', label: 'الرد التلقائي والقوالب', icon: MessageSquareText }
+    { id: 'autoreply', label: 'الرد التلقائي والقوالب', icon: MessageSquareText },
+    { id: 'sms-billing', label: 'رسائل SMS العكسية', icon: Smartphone }
   ];
 
   const handleAddTemplate = (e: React.FormEvent) => {
@@ -94,6 +97,50 @@ export function OmarAddonsView({
   };
 
   const activeThemeMeta = OMAR_THEMES.find((t) => t.id === settings.omarTheme) || OMAR_THEMES[0];
+
+  if (section === 'sms-billing') {
+    return (
+      <div className="flex-1 min-w-0 w-full max-w-full overflow-hidden flex flex-col h-full bg-white dark:bg-[#111B21]">
+        <header className="h-16 px-4 flex items-center justify-between gap-2 border-b border-[#F0F2F5] dark:border-[#222D34] shrink-0 bg-white dark:bg-[#111B21]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[var(--wa-accent)] text-white flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h1 className="font-display text-base font-bold text-[#111B21] dark:text-[#E9EDEF]">
+                إضافات وثيمات أكرم
+              </h1>
+              <p className="text-[11px] text-[#54656F] dark:text-[#8696A0]">
+                نظام التحقق ورسائل SMS ذات التكلفة العكسية
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {sectionTabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = section === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSection(tab.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-[var(--wa-accent)] text-white shadow-xs'
+                      : 'bg-[#F0F2F5] dark:bg-[#202C33] text-[#54656F] dark:text-[#AEBAC1]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </header>
+        <SmsReverseBillingView onShowToast={onShowToast} />
+      </div>
+    );
+  }
 
   return (
     <div className="flex-1 min-w-0 w-full max-w-full overflow-hidden flex flex-col md:flex-row h-full bg-white dark:bg-[#111B21]">
