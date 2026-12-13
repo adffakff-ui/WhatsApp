@@ -43,12 +43,22 @@ function createFirestoreInstance(): Firestore {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager()
         }),
-        experimentalAutoDetectLongPolling: true
+        experimentalForceLongPolling: true
       },
       databaseId
     );
   } catch {
-    return getFirestore(app, databaseId);
+    try {
+      return initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true
+        },
+        databaseId
+      );
+    } catch {
+      return getFirestore(app, databaseId);
+    }
   }
 }
 
@@ -132,6 +142,10 @@ export async function testFirestoreConnection(): Promise<boolean> {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.warn('Firestore: operating in offline mode or waiting for connection.');
+      return false;
+    }
     if (isTransientFirestoreError(error)) {
       return false;
     }
@@ -141,5 +155,7 @@ export async function testFirestoreConnection(): Promise<boolean> {
 }
 
 if (typeof window !== 'undefined') {
-  void testFirestoreConnection();
+  setTimeout(() => {
+    void testFirestoreConnection();
+  }, 150);
 }
